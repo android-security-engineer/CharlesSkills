@@ -5,6 +5,7 @@ from __future__ import annotations
 import glob
 import logging
 import os
+import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -80,6 +81,18 @@ def _detect_charles_cli_path() -> str | None:
         )
     elif sys.platform == "darwin":
         candidates.append(Path("/Applications/Charles.app/Contents/MacOS/Charles"))
+    else:
+        # Linux：官方 APT/YUM 包与 tar.gz 都通过 `charles` 命令暴露二进制。
+        # 先尊重用户 PATH，再回落到发行版常见安装位置。
+        resolved = shutil.which("charles")
+        if resolved:
+            candidates.append(Path(resolved))
+        candidates.extend(
+            [
+                Path("/usr/bin/charles"),
+                Path("/opt/charles/bin/charles"),
+            ]
+        )
 
     for candidate in candidates:
         if candidate.exists():

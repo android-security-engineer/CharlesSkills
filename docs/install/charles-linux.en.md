@@ -7,27 +7,49 @@ it up for `charles-mcp`. For other OSes see [macOS](./charles-macos.en.md) /
 ## Download
 
 Charles is commercial software. Official download page:
-<https://www.charlesproxy.com/download/>. The Linux build ships as both a
-`.deb` (amd64) and a `.tar.gz`. Grab the latest stable release
-(version like `4.x.x`).
+<https://www.charlesproxy.com/download/>. The Linux build ships as a `.tar.gz`
+(x86_64 / aarch64), and official APT / YUM repositories are provided for
+Debian / RedHat families. **The new download page does not expose static
+.tar.gz or .deb URLs (a form issues them based on the `os` parameter), so do
+not hard-code links like `assets/release/<version>/...` in docs — those 404.**
+
+Preferred order: the official repository first (Option A), tar.gz when the
+repository is unreachable (Option B).
 
 ## Install
 
-### Option A: deb package (Debian / Ubuntu, recommended)
+### Option A: official APT repository (Debian / Ubuntu, recommended, verified)
 
 ```bash
-# After downloading, place the file in the current directory; replace the version
-sudo apt install ./charles_<version>_amd64.deb
+wget -qO- https://www.charlesproxy.com/packages/apt/charles-repo.asc \
+  | sudo tee /etc/apt/keyrings/charles-repo.asc > /dev/null
+sudo sh -c 'echo deb [signed-by=/etc/apt/keyrings/charles-repo.asc] https://www.charlesproxy.com/packages/apt/ charles-proxy main > /etc/apt/sources.list.d/charles.list'
+sudo apt update && sudo apt install -y charles-proxy5
 ```
 
-`apt install ./...` resolves dependencies automatically; on older systems use
-`sudo dpkg -i ... && sudo apt -f install -y`.
+`charles-proxy5` is the Charles 5 package (currently 5.2.3 in the repo;
+`charles-proxy` is Charles 4, `charles-proxy5-beta` is the beta track). After
+install the `charles` command lives at `/usr/bin/charles`.
 
-### Option B: tar.gz (any distro)
+> Picking a single deb from the official APT index also works:
+> `https://www.charlesproxy.com/packages/apt/pool/main/c/charles-proxy5/charles-proxy5_<version>_amd64.deb`,
+> then `sudo apt install ./charles-proxy5_<version>_amd64.deb`. This is far
+> more reliable than guessing `assets/release` URLs.
+
+### Option A2: official YUM repository (Fedora / RHEL / CentOS)
+
+See <https://www.charlesproxy.com/documentation/installation/yum-repository/>.
+Repository `https://www.charlesproxy.com/packages/yum/`, package name
+`charles-proxy5` as well.
+
+### Option B: tar.gz (any distro / no root)
+
+Download the matching architecture (`Linux x86_64` or `Linux Aarch64`) from
+<https://www.charlesproxy.com/download/>, then:
 
 ```bash
-tar xzf charles.tar.gz
-cd charles
+tar xzf charles-*.tar.gz -C /tmp
+cd /tmp/charles
 ./bin/charles
 ```
 
@@ -43,10 +65,15 @@ sudo ln -s /opt/charles/bin/charles /usr/local/bin/charles
 > `No Java`, install `sudo apt install -y openjdk-17-jre` (Debian/Ubuntu) or
 > `sudo dnf install -y java-17-openjdk` (Fedora/RHEL).
 
-Charles config file paths probed by `charles-mcp`:
+Charles config file paths probed by `charles-mcp` (verified on Linux):
 
-- `$XDG_CONFIG_HOME/Charles/charles.config` (default `~/.config/Charles/charles.config`)
-- `~/.charles.config`, `~/.charles/charles.config` (fallbacks)
+- `~/.charles.config` (**actual default write location**, confirmed by headless launch)
+- `~/.charles/` directory (CA certs `ca/`, `profiles/`, `passwords.keystore`)
+- `$XDG_CONFIG_HOME/Charles/charles.config` (fallback candidate; usually absent on Linux)
+
+`charles-mcp` also probes the `charles` CLI executable (`/usr/bin/charles`,
+`/opt/charles/bin/charles`, `charles` on `PATH`) for native session conversion;
+you can also set `CHARLES_CLI_PATH` explicitly.
 
 ## Launch & First-time Setup
 
@@ -55,14 +82,65 @@ it asks whether to set itself as the system proxy — choose as needed. If your
 desktop environment has no system-proxy setting, set `http_proxy`/`https_proxy`
 env vars manually.
 
+### Headless on a desktop-less / server box (recommended for AI automation, verified)
+
+`charles-mcp` only needs Charles' proxy port and control plane, not a GUI. On a
+server:
+
+```bash
+# Works without a monitor: -headless still initializes AWT, so Xvfb is the safest bet
+xvfb-run -a charles -headless --config "$HOME/.charles.config" &
+```
+
+Verified notes (Linux + Charles 5.2.3):
+
+- Plain `-headless` also starts in a container with no `DISPLAY`, but
+  `xvfb-run -a` was the most reliable locally, avoiding AWT init failures.
+- Startup waits ~10 seconds on the EULA prompt, then prints `Ready` and listens
+  on `*:8888`.
+- First launch generates `~/.charles.config` itself (a minimal ~1.5 KB config).
+- Stop it with `TERM` to the java main process
+  (`pkill -TERM -f 'charles-proxy5/jdk/bin/java'`); never `kill -9`, or the
+  config won't flush to disk.
+
+### Preset the Web Interface via config (no GUI clicks, verified)
+
+There is no menu to click in headless mode, so write the config before launch.
+**Use exactly this structure — the flat form did not take effect in testing
+(Charles fell back to an "unauthenticated with Web Interface still enabled"
+wrong state):**
+
+```xml
+<?xml version='1.0' encoding='UTF-8' ?>
+<?charles serialisation-version='2.0' ?>
+<configuration>
+  <remoteControlConfiguration enabled="true">
+    <users>
+      <remoteControlUser username="admin" password="123456" />
+    </users>
+  </remoteControlConfiguration>
+</configuration>
+```
+
+Self-check after launch (reach the control plane through the Charles proxy):
+
+```bash
+curl -s -o /dev/null -w 'noauth=%{http_code} ' -x http://127.0.0.1:8888 http://control.charles/
+curl -s -o /dev/null -w 'auth=%{http_code}\n' -x http://127.0.0.1:8888 -u admin:123456 http://control.charles/
+# Expect: noauth=401 / auth=200 — the correct "enabled and auth-required" state
+```
+
 ## Enable the Web Interface
 
 `charles-mcp` drives Charles via the Web Interface control plane, which must
-be enabled manually: menu `Proxy → Web Interface Settings`, confirm:
+be enabled: menu `Proxy → Web Interface Settings`, confirm:
 
 - Check `Enable web interface`
 - Username: `admin`
 - Password: `123456`
+
+For headless / no-desktop setups see "Preset the Web Interface via config"
+above.
 
 > `admin`/`123456` is the `charles-mcp` convention default (see the project's
 > `config.py` and `.env.example`), **not** a Charles default. Charles does not
@@ -132,46 +210,56 @@ re-enable recording manually after an interruption.
 
 ## One-click install script (Debian / Ubuntu)
 
-The script below auto-detects Java, downloads the latest `.deb`, and installs
-Charles. **Read it before running**; it needs `sudo` and network access to
+The script below installs from the **official APT repository** (verified; do
+not guess `assets/release/<version>/charles_<version>_amd64.deb` links — those
+return 404). **Read it before running**; it needs `sudo` and network access to
 `charlesproxy.com`.
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Resolve the latest version number from the download page (no stable latest direct link)
-DOWNLOAD_PAGE="https://www.charlesproxy.com/download/"
-echo "Visit ${DOWNLOAD_PAGE} to confirm the latest version, then pass it via VERSION."
-VERSION="${VERSION:-}"
-if [ -z "$VERSION" ]; then
-  echo "Usage: VERSION=4.6.7 $0" >&2
-  exit 1
-fi
+# 1. Import the official repository key
+wget -qO- https://www.charlesproxy.com/packages/apt/charles-repo.asc \
+  | sudo tee /etc/apt/keyrings/charles-repo.asc > /dev/null
 
-DEB_URL="https://www.charlesproxy.com/assets/release/${VERSION}/charles_${VERSION}_amd64.deb"
-TMP_DEB="$(mktemp --suffix=.deb)"
-echo "Downloading ${DEB_URL}"
-curl -fL "$DEB_URL" -o "$TMP_DEB"
+# 2. Register the repo (charles-proxy is the repo name; charles-proxy5 is the Charles 5 package)
+sudo sh -c 'echo deb [signed-by=/etc/apt/keyrings/charles-repo.asc] \
+  https://www.charlesproxy.com/packages/apt/ charles-proxy main \
+  > /etc/apt/sources.list.d/charles.list'
 
-echo "Installing ${TMP_DEB}"
-sudo apt install -y "$TMP_DEB"
-rm -f "$TMP_DEB"
+# 3. Install Charles 5
+sudo apt update
+sudo apt install -y charles-proxy5
 
-# Only install a system JRE if charles reports missing Java (official packages bundle one)
-if ! command -v charles >/dev/null 2>&1 && [ -x /opt/charles/bin/charles ]; then
-  echo "Note: the charles executable is installed at /opt/charles/bin/charles"
-fi
+# 4. Verify
+command -v charles && charles --version
 
 cat <<'REPORT'
 Install complete. Finish these steps manually to wire up charles-mcp:
-1. Launch Charles (menu or the charles command)
-2. Proxy → Web Interface Settings, check Enable web interface,
-   username admin, password 123456
+1. Launch Charles: xvfb-run -a charles -headless & (or the desktop menu)
+2. Preset the Web Interface: write remoteControlConfiguration (see the
+   "Preset the Web Interface via config" section); username admin, password 123456;
+   verify with curl that noauth=401 / auth=200
 3. Install the SSL root certificate (see the "Install the SSL Root Certificate" section)
 4. Follow the README to add charles-mcp to your MCP client
 REPORT
 ```
+
+## Known Linux limitations (verified)
+
+- **The Web Interface cannot be enabled through the Web API itself**: it must
+  be enabled with credentials first, otherwise every `/session/*` and
+  `/recording/*` call returns 401. In headless mode, preset it via the config
+  file only.
+- **Reverse import suffixes**: `reverse_import_session` accepts `.xml` / `.chlsx`
+  (Charles 5 XML export) and `.chls` / `.chlz` (native). `charles convert <in>
+  <out>` works on Linux (verified `.chlsj → .chlsx`) and can turn a history
+  recording into an importable format.
+- **Needs a graphics stack**: Charles is a Swing app; `-headless` still
+  initializes AWT, so containers without `DISPLAY` should install `xvfb`.
+- **Trial interruption**: unregistered Charles interrupts roughly every 30
+  minutes; register for long capture sessions.
 
 ## Wire up charles-mcp
 

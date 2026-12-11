@@ -6,25 +6,46 @@
 ## 下载
 
 Charles 是商用软件，官方下载页：<https://www.charlesproxy.com/download/>。
-Linux 版提供 `.deb`（amd64）与 `.tar.gz` 两种包。请下载最新稳定版
-（版本号形如 `4.x.x`）。
+Linux 版提供 `.tar.gz`（x86_64 / aarch64）下载，并为 Debian / RedHat 系提供
+官方 APT / YUM 仓库。**新版下载页的 tar.gz 与 deb 直链不在页面上静态暴露
+（由表单按 `os` 参数发放），文档里不要写死形如
+`assets/release/<version>/...` 的直链，那类地址会 404。**
+
+推荐顺序：优先用官方仓库（方式 A），仓库不可达时再用 tar.gz（方式 B）。
 
 ## 安装
 
-### 方式 A：deb 包（Debian / Ubuntu，推荐）
+### 方式 A：官方 APT 仓库（Debian / Ubuntu，推荐，已验证）
 
 ```bash
-# 下载后放在当前目录，文件名按实际版本替换
-sudo apt install ./charles_<version>_amd64.deb
+wget -qO- https://www.charlesproxy.com/packages/apt/charles-repo.asc \
+  | sudo tee /etc/apt/keyrings/charles-repo.asc > /dev/null
+sudo sh -c 'echo deb [signed-by=/etc/apt/keyrings/charles-repo.asc] https://www.charlesproxy.com/packages/apt/ charles-proxy main > /etc/apt/sources.list.d/charles.list'
+sudo apt update && sudo apt install -y charles-proxy5
 ```
 
-`apt install ./...` 会自动解析依赖；旧系统可用 `sudo dpkg -i ... && sudo apt -f install -y`。
+`charles-proxy5` 是 Charles 5 包名（当前仓库版本 5.2.3；`charles-proxy` 为
+Charles 4，`charles-proxy5-beta` 为测试轨）。装完后 `charles` 命令在
+`/usr/bin/charles`。
 
-### 方式 B：tar.gz（任意发行版）
+> 直接在官网 APT 索引里挑单个 deb 也行：
+> `https://www.charlesproxy.com/packages/apt/pool/main/c/charles-proxy5/charles-proxy5_<version>_amd64.deb`
+> 下载后 `sudo apt install ./charles-proxy5_<version>_amd64.deb`。
+> 这条路径比"猜 assets/release 直链"可靠。
+
+### 方式 A2：官方 YUM 仓库（Fedora / RHEL / CentOS）
+
+见 <https://www.charlesproxy.com/documentation/installation/yum-repository/>，
+仓库地址 `https://www.charlesproxy.com/packages/yum/`，包名同样是 `charles-proxy5`。
+
+### 方式 B：tar.gz（任意发行版 / 无 root）
+
+从 <https://www.charlesproxy.com/download/> 下载对应架构的 tar.gz
+（`Linux x86_64` 或 `Linux Aarch64`），然后：
 
 ```bash
-tar xzf charles.tar.gz
-cd charles
+tar xzf charles-*.tar.gz -C /tmp
+cd /tmp/charles
 ./bin/charles
 ```
 
@@ -40,25 +61,75 @@ sudo ln -s /opt/charles/bin/charles /usr/local/bin/charles
 > `sudo apt install -y openjdk-17-jre`（Debian/Ubuntu）或
 > `sudo dnf install -y java-17-openjdk`（Fedora/RHEL）。
 
-Charles 配置文件路径（`charles-mcp` 探测）：
+Charles 配置文件路径（`charles-mcp` 探测，已在 Linux 实测）：
 
-- `$XDG_CONFIG_HOME/Charles/charles.config`（默认 `~/.config/Charles/charles.config`）
-- `~/.charles.config`、`~/.charles/charles.config`（兜底）
+- `~/.charles.config`（**实际默认落盘位置**，headless 启动实测确认）
+- `~/.charles/` 目录（CA 证书 `ca/`、`profiles/`、`passwords.keystore`）
+- `$XDG_CONFIG_HOME/Charles/charles.config`（兜底候选，Linux 上通常不存在）
+
+`charles-mcp` 同时会探测 `charles` 命令行可执行文件（`/usr/bin/charles`、
+`/opt/charles/bin/charles`、`PATH` 中的 `charles`）用于 native 会话转换，
+也可用 `CHARLES_CLI_PATH` 显式指定。
 
 ## 启动与首次配置
 
 从桌面菜单或 `charles` 命令启动。首次启动会提示是否设为系统代理，按需选择。
 若发行版桌面环境没有系统代理设置，可手动设 `http_proxy`/`https_proxy` 环境变量。
 
+### 无桌面 / 服务器上跑 headless（AI 自动化推荐，已实测）
+
+`charles-mcp` 只需要 Charles 的代理端口与控制面，不需要 GUI。服务器上可以：
+
+```bash
+# 无显示器时也能跑：-headless 仍会初始化 AWT，用 Xvfb 兜底最省事
+xvfb-run -a charles -headless --config "$HOME/.charles.config" &
+```
+
+实测要点（Linux + Charles 5.2.3）：
+
+- 纯 `-headless` 在没有 `DISPLAY` 的容器里也能起来，但本机实测用 `xvfb-run -a`
+  最稳，避免 AWT 初始化失败。
+- 启动有约 10 秒的 EULA 提示等待，之后打印 `Ready` 并监听 `*:8888`。
+- 首次启动会自己生成 `~/.charles.config`（约 1.5 KB 的最小配置）。
+- 停止：向 java 主进程发 `TERM`（`pkill -TERM -f 'charles-proxy5/jdk/bin/java'`），
+  不要 `kill -9`，否则配置不会落盘。
+
+### 用配置文件预置 Web Interface（免 GUI 点击，已实测）
+
+headless 下没有菜单可点，可直接写配置再启动。**必须用这套结构，扁平写法实测不生效
+（会退回"无认证、Web Interface 仍为 enabled"的错误组合）：**
+
+```xml
+<?xml version='1.0' encoding='UTF-8' ?>
+<?charles serialisation-version='2.0' ?>
+<configuration>
+  <remoteControlConfiguration enabled="true">
+    <users>
+      <remoteControlUser username="admin" password="123456" />
+    </users>
+  </remoteControlConfiguration>
+</configuration>
+```
+
+启动后自检（经 Charles 代理访问控制面）：
+
+```bash
+curl -s -o /dev/null -w 'noauth=%{http_code} ' -x http://127.0.0.1:8888 http://control.charles/
+curl -s -o /dev/null -w 'auth=%{http_code}\n' -x http://127.0.0.1:8888 -u admin:123456 http://control.charles/
+# 期望：noauth=401 / auth=200 —— 这才是"启用且要求认证"的正确状态
+```
+
 ## 启用 Web Interface
 
-`charles-mcp` 通过 Charles 的 Web Interface 控制面遥控 Charles，必须手动启用：
+`charles-mcp` 通过 Charles 的 Web Interface 控制面遥控 Charles，必须启用：
 
 菜单 `Proxy → Web Interface Settings`，确认：
 
 - 勾选 `Enable web interface`
 - 用户名填 `admin`
 - 密码填 `123456`
+
+headless / 无桌面场景见上文"用配置文件预置 Web Interface"。
 
 > 这组 `admin`/`123456` 是 `charles-mcp` 的约定默认值（见项目 `config.py` 与
 > `.env.example`），**不是 Charles 的默认密码**。Charles 默认不启用 Web
@@ -125,45 +196,50 @@ Charles 启动时会把自己设为系统代理（若桌面环境支持）。
 
 ## 一键安装脚本（Debian / Ubuntu）
 
-以下脚本自动检测 Java、下载最新 `.deb`、安装 Charles。
+以下脚本通过**官方 APT 仓库**安装（已验证可用；不要再去拼
+`assets/release/<version>/charles_<version>_amd64.deb` 直链，那条链接 404）。
 **请先阅读脚本再执行**；需要 `sudo` 权限与网络访问 `charlesproxy.com`。
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 从下载页解析最新版本号（官网无稳定 latest 直链）
-DOWNLOAD_PAGE="https://www.charlesproxy.com/download/"
-echo "请访问 ${DOWNLOAD_PAGE} 确认最新版本号，再以 VERSION 变量传入。"
-VERSION="${VERSION:-}"
-if [ -z "$VERSION" ]; then
-  echo "用法: VERSION=4.6.7 $0" >&2
-  exit 1
-fi
+# 1. 导入官方仓库公钥
+wget -qO- https://www.charlesproxy.com/packages/apt/charles-repo.asc \
+  | sudo tee /etc/apt/keyrings/charles-repo.asc > /dev/null
 
-DEB_URL="https://www.charlesproxy.com/assets/release/${VERSION}/charles_${VERSION}_amd64.deb"
-TMP_DEB="$(mktemp --suffix=.deb)"
-echo "下载 ${DEB_URL}"
-curl -fL "$DEB_URL" -o "$TMP_DEB"
+# 2. 注册仓库（charles-proxy 为仓库名，charles-proxy5 才是 Charles 5 包名）
+sudo sh -c 'echo deb [signed-by=/etc/apt/keyrings/charles-repo.asc] \
+  https://www.charlesproxy.com/packages/apt/ charles-proxy main \
+  > /etc/apt/sources.list.d/charles.list'
 
-echo "安装 ${TMP_DEB}"
-sudo apt install -y "$TMP_DEB"
-rm -f "$TMP_DEB"
+# 3. 安装 Charles 5
+sudo apt update
+sudo apt install -y charles-proxy5
 
-# 仅在 charles 启动报 Java 缺失时才装系统 JRE（官方包通常自带）
-if ! command -v charles >/dev/null 2>&1 && [ -x /opt/charles/bin/charles ]; then
-  echo "提示：可执行 charles 已装在 /opt/charles/bin/charles"
-fi
+# 4. 校验
+command -v charles && charles --version
 
 cat <<'REPORT'
 安装完成。请手动完成以下步骤以对接 charles-mcp：
-1. 启动 Charles（菜单或命令 charles）
-2. Proxy → Web Interface Settings，勾选 Enable web interface，
-   用户名 admin、密码 123456
+1. 启动 Charles：xvfb-run -a charles -headless &（或桌面菜单）
+2. 预置 Web Interface：写 remoteControlConfiguration（见本文"用配置文件预置"小节）
+   用户名 admin、密码 123456；启动后用 curl 校验 noauth=401 / auth=200
 3. 安装 SSL 根证书（见本文「安装 SSL 根证书」小节）
 4. 按 README 把 charles-mcp 配置到 MCP 客户端
 REPORT
 ```
+
+## Linux 已知限制（实测）
+
+- **Web Interface 无法用 Web 接口自我开启**：必须先启用并设好凭据，否则所有
+  `/session/*`、`/recording/*` 调用都是 401。headless 下只能靠配置文件预置。
+- **反向导入后缀**：`reverse_import_session` 接受 `.xml` / `.chlsx`（Charles 5 的
+  XML 导出）与 `.chls` / `.chlz`（native）。`charles convert <in> <out>` 在 Linux
+  可用（已验证 `.chlsj → .chlsx`），可用于把历史录包转成可导入格式。
+- **需图形栈**：Charles 是 Swing 应用，`-headless` 仍初始化 AWT；无 `DISPLAY` 的
+  容器建议装 `xvfb`。
+- **试用版中断**：未注册时约 30 分钟中断一次，长流量分析请注册。
 
 ## 与 charles-mcp 对接
 

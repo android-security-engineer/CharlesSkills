@@ -78,6 +78,30 @@ def test_linux_doc_contains_one_click_script() -> None:
     assert "```bash" in en and "apt install" in en and "charlesproxy.com/download" in en
 
 
+def test_linux_doc_does_not_advertise_dead_direct_deb_link() -> None:
+    """回归：assets/release/<version>/charles_<version>_amd64.deb 直链实测 404，
+    文档不得再把它当成可用下载方式（只能用官方 APT 仓库或 tar.gz 页面）。"""
+    for path in (ZH_FILES["linux"], EN_FILES["linux"]):
+        content = path.read_text(encoding="utf-8")
+        # 允许文档明确说明"不要用这条死链"，但它必须只出现在警告语境里
+        if "charles_<version>_amd64.deb" in content or "charles_${VERSION}_amd64.deb" in content:
+            assert "404" in content or "不要" in content or "do not" in content.lower(), (
+                f"{path} mentions the dead direct link without a 404 warning"
+            )
+
+
+def test_linux_doc_documents_headless_and_verified_config_shape() -> None:
+    """Linux 无 GUI 是真实部署场景；必须给出 headless 启动与实测可用的
+    remoteControlConfiguration 结构（扁平写法已实测不生效）。"""
+    for path in (ZH_FILES["linux"], EN_FILES["linux"]):
+        content = path.read_text(encoding="utf-8")
+        assert "headless" in content, f"{path} must document headless launch"
+        assert "xvfb" in content, f"{path} must mention xvfb for no-DISPLAY hosts"
+        assert "<remoteControlConfiguration enabled=\"true\">" in content
+        assert "<users>" in content and "remoteControlUser" in content
+        assert "noauth=401" in content, f"{path} must include the auth self-check"
+
+
 def test_readmes_link_to_install_guides_without_os_shell_words() -> None:
     """README 仅加入口链接，不得出现 OS/shell 专属词（与现有 test_readme_contract 同款守卫）。"""
     readme_zh = Path("README.md").read_text(encoding="utf-8")

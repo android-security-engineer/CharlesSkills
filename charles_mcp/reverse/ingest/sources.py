@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from charles_mcp.reverse.models import CaptureSourceFormat
 
 _SUPPORTED_SUFFIXES: dict[CaptureSourceFormat, tuple[str, ...]] = {
-    CaptureSourceFormat.XML: (".xml",),
+    CaptureSourceFormat.XML: (".xml", ".chlsx"),
     CaptureSourceFormat.NATIVE: (".chls", ".chlz"),
     CaptureSourceFormat.LEGACY_JSON: (".chlsj", ".json"),
 }
